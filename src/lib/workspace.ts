@@ -36,6 +36,10 @@ export class Workspace {
         return this.rawTargets;
     }
 
+    getWorkspaceFolders(): string[] {
+        return this.vscodeWorkspace.getWorkspaceFolders();
+    }
+
     /**
      * Unique array of files and folders that make up the workspace.
      *
@@ -45,7 +49,7 @@ export class Workspace {
      */
     getRawWorkspacePaths(): string[] {
         return [... new Set([
-            ...this.vscodeWorkspace.getWorkspaceFolders(),
+            ...this.getWorkspaceFolders(),
             ...this.getRawTargetPaths()
         ])];
     }
