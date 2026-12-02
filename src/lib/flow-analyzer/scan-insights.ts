@@ -1,0 +1,109 @@
+import * as vscode from 'vscode';
+import type {CliCommandExecutor, CommandOutput} from '../cli-commands';
+import type {EngineInsight, ScanResults} from '../code-analyzer';
+import type {Display} from '../display';
+import type {Logger} from '../logger';
+
+export const FLOW_ANALYZER_ENGINE = 'flow-analyzer';
+const NO_TARGET_ORG_MARKER = '[FLOW_ANALYZER_NO_TARGET_ORG]';
+const INVALID_TARGET_ORG_MARKER = '[FLOW_ANALYZER_INVALID_TARGET_ORG]';
+
+export function extractFlowAnalyzerOrgInsight(results: ScanResults): ScanResults {
+    const orgError = results.violations.find(violation =>
+        violation.engine === FLOW_ANALYZER_ENGINE && violation.rule === 'UninstantiableEngineError'
+        && (violation.message.includes(NO_TARGET_ORG_MARKER) || isInvalidTargetOrg(violation.message)));
+    if (!orgError) {
+        return results;
+    }
+    return {
+        violations: results.violations.filter(violation => violation !== orgError),
+        insights: {
+            ...results.insights,
+            [FLOW_ANALYZER_ENGINE]: {
+                status: 'skipped',
+                error: {
+                    code: orgError.message.includes(NO_TARGET_ORG_MARKER) ? 'NO_ORG_CONNECTION' : 'INVALID_TARGET_ORG',
+                    message: orgError.message,
+                    remediation: 'sf config set target-org=<alias-or-username>'
+                }
+            }
+        }
+    };
+}
+
+function isInvalidTargetOrg(message: string): boolean {
+    // Older Flow Analyzer builds report this authentication failure without a marker.
+    return message.includes(INVALID_TARGET_ORG_MARKER) || /The org '[^'\r\n]+' isn't authenticated or doesn't exist\./.test(message);
+}
+
+export function showFlowAnalyzerInsight(insight: EngineInsight | undefined, display: Display, logger: Logger,
+                                        cli: CliCommandExecutor): void {
+    if (insight?.status !== 'skipped' || !insight.error) {
+        return;
+    }
+    const {code, message} = insight.error;
+    if (code === 'NO_ORG_CONNECTION' || code === 'INVALID_TARGET_ORG') {
+        logger.log(message);
+        const reason = code === 'NO_ORG_CONNECTION'
+            ? 'Flow Analyzer was skipped because no target org is configured.'
+            : 'Flow Analyzer could not authenticate the configured target org. Choose a different org or sign in again.';
+        display.displayInfo(reason, {
+            text: 'Connect Org',
+            callback: () => {
+                void connectOrg(cli, display).catch(err => {
+                    display.displayError(`Could not connect an org for Flow Analyzer. ${String(err)}`);
+                });
+            }
+        });
+    } else if (code === 'FLOW_ANALYZER_UNAVAILABLE') {
+        display.displayWarning(`Flow Analyzer was skipped. ${message}`);
+    }
+}
+
+type AuthenticatedOrg = {alias?: string; username?: string};
+
+async function connectOrg(cli: CliCommandExecutor, display: Display): Promise<void> {
+    const listed = await cli.exec('sf', ['org', 'list', '--json']);
+    if (listed.exitCode !== 0) {
+        throw new Error(listed.stderr || listed.stdout);
+    }
+    const {result} = JSON.parse(listed.stdout) as {
+        result?: {nonScratchOrgs?: AuthenticatedOrg[]; scratchOrgs?: AuthenticatedOrg[]}
+    };
+    const orgs = [...(result?.nonScratchOrgs ?? []), ...(result?.scratchOrgs ?? [])];
+    const items = orgs.flatMap(({alias, username}) => {
+        const org = alias || username;
+        return org ? [{label: org, description: alias ? username : undefined}] : [];
+    });
+    if (items.length === 0) {
+        loginToDefaultOrg();
+        return;
+    }
+    const selected = await vscode.window.showQuickPick([...items, {label: 'Sign in to a Salesforce org', login: true}], {
+        title: 'Connect Salesforce Org for Flow Analyzer',
+        placeHolder: 'Select an org to set as the default target-org'
+    });
+    if (!selected) {
+        return;
+    }
+    if ('login' in selected) {
+        loginToDefaultOrg();
+        return;
+    }
+
+    const args = ['config', 'set', `target-org=${selected.label}`, '--json'];
+    let saved: CommandOutput = await cli.exec('sf', args);
+    if (saved.exitCode !== 0 && /"name"\s*:\s*"InvalidProjectWorkspaceError"/.test(saved.stdout || saved.stderr)) {
+        saved = await cli.exec('sf', [...args, '--global']);
+    }
+    if (saved.exitCode !== 0) {
+        throw new Error(saved.stderr || saved.stdout);
+    }
+    display.displayInfo(`Default target-org set to '${selected.label}'. Re-run the scan to use Flow Analyzer.`);
+}
+
+function loginToDefaultOrg(): void {
+    const terminal = vscode.window.createTerminal({name: 'Salesforce Org Login', cwd: process.cwd()});
+    terminal.show();
+    terminal.sendText('sf org login web --set-default');
+}

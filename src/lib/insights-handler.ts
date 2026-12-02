@@ -6,6 +6,7 @@ import {messages} from "./messages";
 import {ExternalServiceProvider} from "./external-services/external-service-provider";
 import {WindowManager} from "./vscode-api";
 import {CliCommandExecutor, CommandOutput} from "./cli-commands";
+import {FLOW_ANALYZER_ENGINE, showFlowAnalyzerInsight} from './flow-analyzer/scan-insights';
 
 const ISSUES_URL = 'https://github.com/forcedotcom/sfdx-code-analyzer-vscode/issues/new';
 
@@ -34,6 +35,7 @@ export class InsightsHandler {
     }
 
     handleInsights(insights: Record<string, EngineInsight> | undefined, retriggerScan: () => void): void {
+        showFlowAnalyzerInsight(insights?.[FLOW_ANALYZER_ENGINE], this.display, this.logger, this.cliCommandExecutor);
         if (!insights || !insights.apexguru) {
             return;
         }

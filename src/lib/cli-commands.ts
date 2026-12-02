@@ -5,6 +5,8 @@ import {Logger} from "./logger";
 import * as semver from "semver";
 
 export type ExecOptions = {
+    cwd?: string
+
     /**
      * Function that allows you to handle the identifier for the background process (pid)
      * @param pid process identifier
@@ -106,10 +108,10 @@ export class CliCommandExecutorImpl implements CliCommandExecutor {
 
             let childProcess: cp.ChildProcessWithoutNullStreams;
             try {
-                childProcess = 
-                    IS_WINDOWS 
-                    ? cp.spawn(command, wrapArgsWithSpacesWithQuotes(args), {shell: true, env: {...process.env, NO_COLOR: '1'}}) 
-                    : cp.spawn(command, args, {env: {...process.env, NO_COLOR: '1'}});
+                const spawnOptions = {cwd: options.cwd, env: {...process.env, NO_COLOR: '1'}};
+                childProcess = IS_WINDOWS
+                    ? cp.spawn(command, wrapArgsWithSpacesWithQuotes(args), {...spawnOptions, shell: true})
+                    : cp.spawn(command, args, spawnOptions);
             } catch (err) {
                 this.logger.logAtLevel(vscode.LogLevel.Error, `Failed to execute the following command:\n` +
                     indent(`${command} ${wrapArgsWithSpacesWithQuotes(args).join(' ')}`) + `\n\n` +

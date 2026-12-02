@@ -14,6 +14,8 @@ import {Workspace} from "./workspace";
 import * as vscode from "vscode";
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import {extractFlowAnalyzerOrgInsight} from './flow-analyzer/scan-insights';
+import {resolveFlowAnalyzerScanOptions} from './flow-analyzer/config-file';
 
 type ResultsJson = {
     runDir: string;
@@ -136,7 +138,8 @@ export class CodeAnalyzerImpl implements CodeAnalyzer {
         await this.validateEnvironment();
 
         const ruleSelector: string = this.settingsManager.getCodeAnalyzerRuleSelectors();
-        const configFile: string = this.settingsManager.getCodeAnalyzerConfigFile();
+        const {configFile, cwd} = await resolveFlowAnalyzerScanOptions(
+            this.settingsManager.getCodeAnalyzerConfigFile(), ruleSelector, workspace, this.fileHandler);
 
         const args: string[] = ['code-analyzer', 'run'];
 
@@ -168,17 +171,17 @@ export class CodeAnalyzerImpl implements CodeAnalyzer {
         const outputFile: string = await this.fileHandler.createTempFile('.json');
         args.push('-f', outputFile);
 
-        const commandOutput: CommandOutput = await this.cliCommandExecutor.exec('sf', args, {logLevel: vscode.LogLevel.Debug});
+        const commandOutput: CommandOutput = await this.cliCommandExecutor.exec('sf', args, {cwd, logLevel: vscode.LogLevel.Debug});
         if (commandOutput.exitCode !== 0) {
             throw new Error(commandOutput.stderr);
         }
 
         const resultsJsonStr: string = await fs.promises.readFile(outputFile, 'utf-8');
         const resultsJson: ResultsJson = JSON.parse(resultsJsonStr) as ResultsJson;
-        return {
+        return extractFlowAnalyzerOrgInsight({
             violations: this.processResults(resultsJson),
             insights: resultsJson.insights
-        };
+        });
     }
 
     private processResults(resultsJson: ResultsJson): Violation[] {
