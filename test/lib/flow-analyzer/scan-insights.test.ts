@@ -1,0 +1,158 @@
+import * as vscode from 'vscode';
+import {extractFlowAnalyzerOrgInsight, showFlowAnalyzerInsight} from '../../../src/lib/flow-analyzer/scan-insights';
+import type {EngineInsight} from '../../../src/lib/code-analyzer';
+import type {Violation} from '../../../src/lib/diagnostics';
+import {SpyDisplay, SpyLogger, StubSpyCliCommandExecutor} from '../../stubs';
+
+const missingOrgError: Violation = {
+    engine: 'flow-analyzer',
+    rule: 'UninstantiableEngineError',
+    message: '[FLOW_ANALYZER_NO_TARGET_ORG] Flow Analyzer requires a target org.',
+    severity: 1,
+    locations: [],
+    primaryLocationIndex: 0,
+    tags: [],
+    resources: []
+};
+const pmdFinding: Violation = {
+    ...missingOrgError,
+    engine: 'pmd',
+    rule: 'ApexDoc',
+    message: 'Missing ApexDoc',
+    locations: [{file: 'Example.cls', startLine: 1}]
+};
+
+describe('Flow Analyzer scan insights', () => {
+    let display: SpyDisplay;
+    let logger: SpyLogger;
+    let cli: StubSpyCliCommandExecutor;
+
+    beforeEach(() => {
+        display = new SpyDisplay();
+        logger = new SpyLogger();
+        cli = new StubSpyCliCommandExecutor();
+    });
+
+    async function clickConnectOrg(error: Violation = missingOrgError): Promise<void> {
+        const results = extractFlowAnalyzerOrgInsight({violations: [error]});
+        showFlowAnalyzerInsight(results.insights['flow-analyzer'], display, logger, cli);
+        const button = display.displayInfoCallHistory[0].buttons[0];
+        expect(button.text).toBe('Connect Org');
+        button.callback();
+        await new Promise<void>(resolve => setImmediate(resolve));
+    }
+
+    it('keeps PMD findings and existing insights when Flow Analyzer has no org', () => {
+        const results = extractFlowAnalyzerOrgInsight({
+            violations: [pmdFinding, missingOrgError],
+            insights: {apexguru: {status: 'completed'}}
+        });
+        expect(results.violations).toEqual([pmdFinding]);
+        expect(results.insights).toMatchObject({
+            apexguru: {status: 'completed'},
+            'flow-analyzer': {status: 'skipped', error: {code: 'NO_ORG_CONNECTION'}}
+        });
+    });
+
+    it('keeps other Flow Analyzer engine errors in the scan report', () => {
+        const scan = {violations: [{...missingOrgError, message: 'Could not retrieve rules'}]};
+        expect(extractFlowAnalyzerOrgInsight(scan)).toBe(scan);
+    });
+
+    it.each(['', '[FLOW_ANALYZER_INVALID_TARGET_ORG] '])('offers Connect Org for an invalid org (%s)', marker => {
+        const invalidOrg = {...missingOrgError, message:
+            `The engine with name 'flow-analyzer' could not be instantiated. ${marker}The org 'devB264' isn't authenticated or doesn't exist.`};
+        const results = extractFlowAnalyzerOrgInsight({violations: [pmdFinding, invalidOrg]});
+        expect(results.violations).toEqual([pmdFinding]);
+        expect(results.insights['flow-analyzer']?.error?.code).toBe('INVALID_TARGET_ORG');
+        showFlowAnalyzerInsight(results.insights['flow-analyzer'], display, logger, cli);
+        expect(display.displayInfoCallHistory[0].msg).toContain('could not authenticate');
+        expect(display.displayInfoCallHistory[0].buttons[0].text).toBe('Connect Org');
+    });
+
+    it('shows a warning for a Flow Analyzer execution failure', () => {
+        const insight: EngineInsight = {
+            status: 'skipped',
+            error: {code: 'FLOW_ANALYZER_UNAVAILABLE', message: 'Service unavailable.', remediation: ''}
+        };
+        showFlowAnalyzerInsight(insight, display, logger, cli);
+        expect(display.displayWarningCallHistory[0].msg).toBe('Flow Analyzer was skipped. Service unavailable.');
+    });
+
+    it.each([false, true])('saves the selected default org (global fallback: %s)', async globalFallback => {
+        cli.execReturnValueCallback = (_command, args) => {
+            if (args[0] === 'org') {
+                return {exitCode: 0, stderr: '', stdout: JSON.stringify({
+                    result: {nonScratchOrgs: [{alias: 'picked-org', username: 'example@example.com'}]}
+                })};
+            }
+            if (globalFallback && !args.includes('--global')) {
+                return {exitCode: 1, stderr: '', stdout: '{"name":"InvalidProjectWorkspaceError"}'};
+            }
+            return {exitCode: 0, stderr: '', stdout: ''};
+        };
+        (vscode.window.showQuickPick as jest.Mock).mockResolvedValueOnce({label: 'picked-org'});
+        await clickConnectOrg();
+
+        const args = ['config', 'set', 'target-org=picked-org', '--json'];
+        expect(cli.execCallHistory.map(call => call.args)).toEqual([
+            ['org', 'list', '--json'],
+            args,
+            ...(globalFallback ? [[...args, '--global']] : [])
+        ]);
+        expect(display.displayInfoCallHistory[1].msg).toContain("Default target-org set to 'picked-org'");
+    });
+
+    it('starts a login that sets the default when the CLI has no authenticated orgs', async () => {
+        cli.execReturnValue = {exitCode: 0, stdout: '{}', stderr: ''};
+        const terminal = {show: jest.fn(), sendText: jest.fn()};
+        (vscode.window.createTerminal as jest.Mock).mockReturnValueOnce(terminal);
+        await clickConnectOrg();
+        expect(terminal.sendText).toHaveBeenCalledWith('sf org login web --set-default');
+    });
+
+    it('offers scratch org usernames and leaves config alone if the picker is dismissed', async () => {
+        cli.execReturnValue = {
+            exitCode: 0,
+            stdout: JSON.stringify({result: {scratchOrgs: [{username: 'scratch@example.com'}, {}]}}),
+            stderr: ''
+        };
+        (vscode.window.showQuickPick as jest.Mock).mockResolvedValueOnce(undefined);
+        await clickConnectOrg();
+        expect(vscode.window.showQuickPick).toHaveBeenCalledWith(
+            [
+                {label: 'scratch@example.com', description: undefined},
+                {label: 'Sign in to a Salesforce org', login: true}
+            ], expect.anything()
+        );
+        expect(cli.execCallHistory).toHaveLength(1);
+    });
+
+    it('can start a fresh login when the CLI still lists an invalid org', async () => {
+        cli.execReturnValue = {exitCode: 0, stderr: '', stdout: JSON.stringify({
+            result: {nonScratchOrgs: [{alias: 'devB264'}]}
+        })};
+        const terminal = {show: jest.fn(), sendText: jest.fn()};
+        (vscode.window.createTerminal as jest.Mock).mockReturnValueOnce(terminal);
+        (vscode.window.showQuickPick as jest.Mock).mockResolvedValueOnce({label: 'Sign in to a Salesforce org', login: true});
+        await clickConnectOrg({...missingOrgError, message: "The org 'devB264' isn't authenticated or doesn't exist."});
+        expect(terminal.sendText).toHaveBeenCalledWith('sf org login web --set-default');
+        expect(cli.execCallHistory).toHaveLength(1);
+    });
+
+    it('surfaces org listing errors', async () => {
+        cli.execReturnValue = {exitCode: 1, stdout: '', stderr: 'Unable to list orgs'};
+        await clickConnectOrg();
+        expect(display.displayErrorCallHistory[0].msg).toContain('Unable to list orgs');
+    });
+
+    it('reports a config error without retrying globally when the command fails inside a project', async () => {
+        cli.execReturnValueCallback = (_command, args) => args[0] === 'org'
+            ? {exitCode: 0, stderr: '', stdout: JSON.stringify({result: {nonScratchOrgs: [{alias: 'picked-org'}]}})}
+            : {exitCode: 1, stderr: 'Unable to write config', stdout: ''};
+        (vscode.window.showQuickPick as jest.Mock).mockResolvedValueOnce({label: 'picked-org'});
+        await clickConnectOrg();
+        expect(cli.execCallHistory).toHaveLength(2);
+        expect(display.displayErrorCallHistory[0].msg).toContain('Unable to write config');
+    });
+});
