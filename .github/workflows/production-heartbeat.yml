@@ -23,6 +23,9 @@ jobs:
       - name: Install VS Code on Ubuntu
         if: runner.os == 'Linux'
         run: |
+          # The 288 MB VS Code package occasionally stalls on a slow packages.microsoft.com edge; retry and
+          # bound each stalled connection instead of waiting out the default timeout once and failing the run.
+          printf 'Acquire::Retries "5";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' | sudo tee /etc/apt/apt.conf.d/80-retries > /dev/null
           sudo apt update
           sudo apt install wget gpg -y
           wget -qO- https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor | sudo tee /etc/apt/keyrings/packages.microsoft.gpg > /dev/null
