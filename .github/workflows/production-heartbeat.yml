@@ -30,14 +30,7 @@ jobs:
           wget -qO- https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor | sudo tee /etc/apt/keyrings/packages.microsoft.gpg > /dev/null
           echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/packages.microsoft.gpg] https://packages.microsoft.com/repos/vscode stable main" | sudo tee /etc/apt/sources.list.d/vscode.list
           sudo apt update
-          # packages.microsoft.com (Azure Front Door) has stalled for over an hour on hosted runners. The direct
-          # download host is served by a different CDN, so fall back to it if the apt download fails.
-          if ! sudo apt install code -y; then
-            echo "apt could not fetch VS Code from packages.microsoft.com; falling back to the direct download"
-            curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors --connect-timeout 20 --max-time 900 \
-              -o "$RUNNER_TEMP/code.deb" "https://update.code.visualstudio.com/latest/linux-deb-x64/stable"
-            sudo apt install -y "$RUNNER_TEMP/code.deb"
-          fi
+          sudo apt install code -y
 
       - name: Install Salesforce Code Analyzer Extension on Ubuntu
         if: runner.os == 'Linux'
