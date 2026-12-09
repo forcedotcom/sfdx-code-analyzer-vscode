@@ -11,7 +11,7 @@ const INVALID_TARGET_ORG_MARKER = '[FLOW_ANALYZER_INVALID_TARGET_ORG]';
 export function extractFlowAnalyzerOrgInsight(results: ScanResults): ScanResults {
     const orgError = results.violations.find(violation =>
         violation.engine === FLOW_ANALYZER_ENGINE && violation.rule === 'UninstantiableEngineError'
-        && (violation.message.includes(NO_TARGET_ORG_MARKER) || isInvalidTargetOrg(violation.message)));
+        && (isNoTargetOrg(violation.message) || isInvalidTargetOrg(violation.message)));
     if (!orgError) {
         return results;
     }
@@ -22,7 +22,7 @@ export function extractFlowAnalyzerOrgInsight(results: ScanResults): ScanResults
             [FLOW_ANALYZER_ENGINE]: {
                 status: 'skipped',
                 error: {
-                    code: orgError.message.includes(NO_TARGET_ORG_MARKER) ? 'NO_ORG_CONNECTION' : 'INVALID_TARGET_ORG',
+                    code: isNoTargetOrg(orgError.message) ? 'NO_ORG_CONNECTION' : 'INVALID_TARGET_ORG',
                     message: orgError.message,
                     remediation: 'sf config set target-org=<alias-or-username>'
                 }
@@ -31,9 +31,16 @@ export function extractFlowAnalyzerOrgInsight(results: ScanResults): ScanResults
     };
 }
 
+function isNoTargetOrg(message: string): boolean {
+    // Older Flow Analyzer builds prefix the message with a marker; newer builds don't.
+    return message.includes(NO_TARGET_ORG_MARKER) || message.includes('skipped Flow Analyzer because no target org is set');
+}
+
 function isInvalidTargetOrg(message: string): boolean {
-    // Older Flow Analyzer builds report this authentication failure without a marker.
-    return message.includes(INVALID_TARGET_ORG_MARKER) || /The org '[^'\r\n]+' isn't authenticated or doesn't exist\./.test(message);
+    // Older Flow Analyzer builds use a marker or the "isn't authenticated" wording; newer builds use "isn't authorized".
+    return message.includes(INVALID_TARGET_ORG_MARKER)
+        || /The org '[^'\r\n]+' isn't authenticated or doesn't exist\./.test(message)
+        || message.includes("doesn't exist or isn't authorized");
 }
 
 export function showFlowAnalyzerInsight(insight: EngineInsight | undefined, display: Display, logger: Logger,
