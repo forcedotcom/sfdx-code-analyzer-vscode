@@ -59,9 +59,21 @@ describe('Flow Analyzer scan insights', () => {
         expect(extractFlowAnalyzerOrgInsight(scan)).toBe(scan);
     });
 
-    it.each(['', '[FLOW_ANALYZER_INVALID_TARGET_ORG] '])('offers Connect Org for an invalid org (%s)', marker => {
+    it('detects the unmarked no-target-org message from newer engine builds', () => {
+        const noOrg = {...missingOrgError, message: "The engine with name 'flow-analyzer' could not be instantiated. " +
+            'Code Analyzer skipped Flow Analyzer because no target org is set. To run it, set engines.flow-analyzer.target_org in code-analyzer.yml, or add --target-org <alias> to your command.'};
+        const results = extractFlowAnalyzerOrgInsight({violations: [pmdFinding, noOrg]});
+        expect(results.violations).toEqual([pmdFinding]);
+        expect(results.insights['flow-analyzer']?.error?.code).toBe('NO_ORG_CONNECTION');
+    });
+
+    it.each([
+        "The org 'devB264' isn't authenticated or doesn't exist.",
+        "[FLOW_ANALYZER_INVALID_TARGET_ORG] The org 'devB264' isn't authenticated or doesn't exist.",
+        "Error: We couldn't start the flow-analyzer engine. The org\n\n'devB264' doesn't exist or isn't authorized.\n\nTo fix this:"
+    ])('offers Connect Org for an invalid org (%s)', orgMessage => {
         const invalidOrg = {...missingOrgError, message:
-            `The engine with name 'flow-analyzer' could not be instantiated. ${marker}The org 'devB264' isn't authenticated or doesn't exist.`};
+            `The engine with name 'flow-analyzer' could not be instantiated. ${orgMessage}`};
         const results = extractFlowAnalyzerOrgInsight({violations: [pmdFinding, invalidOrg]});
         expect(results.violations).toEqual([pmdFinding]);
         expect(results.insights['flow-analyzer']?.error?.code).toBe('INVALID_TARGET_ORG');
