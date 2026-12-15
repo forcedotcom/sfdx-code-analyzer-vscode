@@ -64,8 +64,12 @@ jobs:
     name: 'Publish to VSCode Marketplace'
     needs: [ 'run-tests' ]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # vsce exchanges this job's OIDC token for a short-lived Marketplace publish token
+      # (--oidc below) -- no PAT stored.
+      id-token: write
     env:
-      VSCE_PERSONAL_ACCESS_TOKEN: ${{ secrets.VSCE_PERSONAL_ACCESS_TOKEN }}
       GITHUB_TOKEN: ${{ secrets.SVC_CLI_BOT_GITHUB_TOKEN }}
     steps:
       - name: Checkout the release tag
@@ -90,7 +94,7 @@ jobs:
       - name: Display downloaded VSIX
         run: ls -R ./extensions
       - name: Publish the VSIX
-        run: find ./extensions -type f -name "*.vsix" -exec npx vsce publish --pat ${{ env.VSCE_PERSONAL_ACCESS_TOKEN }} --packagePath {} \;
+        run: find ./extensions -type f -name "*.vsix" -exec npx vsce publish --oidc --packagePath {} \;
       - run: echo "SUCCESSFULLY PUBLISHED"
 
   publish-openvsx:
