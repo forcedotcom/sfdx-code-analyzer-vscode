@@ -167,4 +167,57 @@ describe('Flow Analyzer scan insights', () => {
         expect(cli.execCallHistory).toHaveLength(2);
         expect(display.displayErrorCallHistory[0].msg).toContain('Unable to write config');
     });
+    describe('cwd handling', () => {
+        const orgList = {exitCode: 0, stderr: '', stdout: JSON.stringify({result: {nonScratchOrgs: [{alias: 'picked-org'}]}})};
+
+        async function clickWithCwd(cwd: string | undefined): Promise<void> {
+            const results = extractFlowAnalyzerOrgInsight({violations: [missingOrgError]});
+            showFlowAnalyzerInsight(results.insights['flow-analyzer'], display, logger, cli, cwd);
+            display.displayInfoCallHistory[0].buttons[0].callback();
+            await new Promise<void>(resolve => setImmediate(resolve));
+        }
+
+        it('passes cwd to sf config set (project-level and global fallback)', async () => {
+            cli.execReturnValueCallback = (_command, args) => {
+                if (args[0] === 'org') {
+                    return orgList;
+                }
+                return args.includes('--global')
+                    ? {exitCode: 0, stderr: '', stdout: ''}
+                    : {exitCode: 1, stderr: '', stdout: '{"name":"InvalidProjectWorkspaceError"}'};
+            };
+            (vscode.window.showQuickPick as jest.Mock).mockResolvedValueOnce({label: 'picked-org'});
+            await clickWithCwd('/ws');
+
+            const configCalls = cli.execCallHistory.filter(c => c.args[0] === 'config');
+            expect(configCalls).toHaveLength(2);
+            expect(configCalls[0].options).toEqual({cwd: '/ws'});
+            expect(configCalls[1].args).toContain('--global');
+            expect(configCalls[1].options).toEqual({cwd: '/ws'});
+        });
+
+        it('works without a cwd', async () => {
+            cli.execReturnValueCallback = (_command, args) => args[0] === 'org' ? orgList : {exitCode: 0, stderr: '', stdout: ''};
+            (vscode.window.showQuickPick as jest.Mock).mockResolvedValueOnce({label: 'picked-org'});
+            await clickWithCwd(undefined);
+
+            const configCall = cli.execCallHistory.find(c => c.args[0] === 'config');
+            expect(configCall?.options).toEqual({cwd: undefined});
+            expect(display.displayInfoCallHistory[1].msg).toContain("Default target-org set to 'picked-org'");
+        });
+
+        it('uses cwd for the login terminal', async () => {
+            cli.execReturnValue = {exitCode: 0, stdout: '{}', stderr: ''};
+            (vscode.window.createTerminal as jest.Mock).mockReturnValueOnce({show: jest.fn(), sendText: jest.fn()});
+            await clickWithCwd('/ws');
+            expect(vscode.window.createTerminal).toHaveBeenLastCalledWith({name: 'Salesforce Org Login', cwd: '/ws'});
+        });
+
+        it('falls back to process.cwd() for the login terminal when no cwd is given', async () => {
+            cli.execReturnValue = {exitCode: 0, stdout: '{}', stderr: ''};
+            (vscode.window.createTerminal as jest.Mock).mockReturnValueOnce({show: jest.fn(), sendText: jest.fn()});
+            await clickWithCwd(undefined);
+            expect(vscode.window.createTerminal).toHaveBeenLastCalledWith({name: 'Salesforce Org Login', cwd: process.cwd()});
+        });
+    });
 });

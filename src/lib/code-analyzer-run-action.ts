@@ -112,7 +112,7 @@ export class CodeAnalyzerRunAction {
                 this.diagnosticManager.addDiagnostics(diagnostics);
                 void this.displayResults(targetedFiles.length, violationsWithFileLocation, scanResults.insights?.apexguru?.analysisMode);
 
-                this.insightsHandler.handleInsights(scanResults.insights, () => { void this.run(commandName, workspace, trigger); });
+                this.insightsHandler.handleInsights(scanResults.insights, () => { void this.run(commandName, workspace, trigger); }, scanResults.flowAnalyzerCwd);
 
                 this.telemetryService.sendCommandEvent(Constants.TELEM_SUCCESSFUL_STATIC_ANALYSIS, {
                     commandName: commandName,

@@ -44,7 +44,7 @@ function isInvalidTargetOrg(message: string): boolean {
 }
 
 export function showFlowAnalyzerInsight(insight: EngineInsight | undefined, display: Display, logger: Logger,
-                                        cli: CliCommandExecutor): void {
+                                        cli: CliCommandExecutor, cwd?: string): void {
     if (insight?.status !== 'skipped' || !insight.error) {
         return;
     }
@@ -57,7 +57,7 @@ export function showFlowAnalyzerInsight(insight: EngineInsight | undefined, disp
         display.displayInfo(reason, {
             text: 'Connect Org',
             callback: () => {
-                void connectOrg(cli, display).catch(err => {
+                void connectOrg(cli, display, cwd).catch(err => {
                     display.displayError(`Could not connect an org for Flow Analyzer. ${String(err)}`);
                 });
             }
@@ -69,7 +69,7 @@ export function showFlowAnalyzerInsight(insight: EngineInsight | undefined, disp
 
 type AuthenticatedOrg = {alias?: string; username?: string};
 
-async function connectOrg(cli: CliCommandExecutor, display: Display): Promise<void> {
+async function connectOrg(cli: CliCommandExecutor, display: Display, cwd?: string): Promise<void> {
     const listed = await cli.exec('sf', ['org', 'list', '--json']);
     if (listed.exitCode !== 0) {
         throw new Error(listed.stderr || listed.stdout);
@@ -83,7 +83,7 @@ async function connectOrg(cli: CliCommandExecutor, display: Display): Promise<vo
         return org ? [{label: org, description: alias ? username : undefined}] : [];
     });
     if (items.length === 0) {
-        loginToDefaultOrg();
+        loginToDefaultOrg(cwd);
         return;
     }
     const selected = await vscode.window.showQuickPick([...items, {label: 'Sign in to a Salesforce org', login: true}], {
@@ -94,14 +94,14 @@ async function connectOrg(cli: CliCommandExecutor, display: Display): Promise<vo
         return;
     }
     if ('login' in selected) {
-        loginToDefaultOrg();
+        loginToDefaultOrg(cwd);
         return;
     }
 
     const args = ['config', 'set', `target-org=${selected.label}`, '--json'];
-    let saved: CommandOutput = await cli.exec('sf', args);
+    let saved: CommandOutput = await cli.exec('sf', args, {cwd});
     if (saved.exitCode !== 0 && /"name"\s*:\s*"InvalidProjectWorkspaceError"/.test(saved.stdout || saved.stderr)) {
-        saved = await cli.exec('sf', [...args, '--global']);
+        saved = await cli.exec('sf', [...args, '--global'], {cwd});
     }
     if (saved.exitCode !== 0) {
         throw new Error(saved.stderr || saved.stdout);
@@ -109,8 +109,8 @@ async function connectOrg(cli: CliCommandExecutor, display: Display): Promise<vo
     display.displayInfo(`Default target-org set to '${selected.label}'. Re-run the scan to use Flow Analyzer.`);
 }
 
-function loginToDefaultOrg(): void {
-    const terminal = vscode.window.createTerminal({name: 'Salesforce Org Login', cwd: process.cwd()});
+function loginToDefaultOrg(cwd?: string): void {
+    const terminal = vscode.window.createTerminal({name: 'Salesforce Org Login', cwd: cwd ?? process.cwd()});
     terminal.show();
     terminal.sendText('sf org login web --set-default');
 }

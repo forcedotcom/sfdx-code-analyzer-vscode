@@ -25,6 +25,8 @@ export class InsightsHandler {
     private readonly cliCommandExecutor: CliCommandExecutor;
     private noOrgConnectionShown: boolean = false;
     private invalidSessionShown: boolean = false;
+    private flowAnalyzerNoOrgShown: boolean = false;
+    private flowAnalyzerInvalidOrgShown: boolean = false;
 
     constructor(display: Display, logger: Logger, externalServiceProvider: ExternalServiceProvider, windowManager: WindowManager, cliCommandExecutor: CliCommandExecutor) {
         this.display = display;
@@ -34,8 +36,24 @@ export class InsightsHandler {
         this.cliCommandExecutor = cliCommandExecutor;
     }
 
-    handleInsights(insights: Record<string, EngineInsight> | undefined, retriggerScan: () => void): void {
-        showFlowAnalyzerInsight(insights?.[FLOW_ANALYZER_ENGINE], this.display, this.logger, this.cliCommandExecutor);
+    handleInsights(insights: Record<string, EngineInsight> | undefined, retriggerScan: () => void, flowAnalyzerCwd?: string): void {
+        const flowAnalyzerInsight = insights?.[FLOW_ANALYZER_ENGINE];
+        if (flowAnalyzerInsight?.status === 'skipped' && flowAnalyzerInsight.error) {
+            const {code} = flowAnalyzerInsight.error;
+            if (code === 'NO_ORG_CONNECTION') {
+                if (!this.flowAnalyzerNoOrgShown) {
+                    this.flowAnalyzerNoOrgShown = true;
+                    showFlowAnalyzerInsight(flowAnalyzerInsight, this.display, this.logger, this.cliCommandExecutor, flowAnalyzerCwd);
+                }
+            } else if (code === 'INVALID_TARGET_ORG') {
+                if (!this.flowAnalyzerInvalidOrgShown) {
+                    this.flowAnalyzerInvalidOrgShown = true;
+                    showFlowAnalyzerInsight(flowAnalyzerInsight, this.display, this.logger, this.cliCommandExecutor, flowAnalyzerCwd);
+                }
+            } else if (code === 'FLOW_ANALYZER_UNAVAILABLE') {
+                showFlowAnalyzerInsight(flowAnalyzerInsight, this.display, this.logger, this.cliCommandExecutor, flowAnalyzerCwd);
+            }
+        }
         if (!insights || !insights.apexguru) {
             return;
         }

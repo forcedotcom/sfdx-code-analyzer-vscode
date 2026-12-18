@@ -36,6 +36,7 @@ export type EngineInsight = {
 export type ScanResults = {
     violations: Violation[];
     insights?: Record<string, EngineInsight>;
+    flowAnalyzerCwd?: string;
 };
 
 type RulesJson = {
@@ -180,7 +181,8 @@ export class CodeAnalyzerImpl implements CodeAnalyzer {
         const resultsJson: ResultsJson = JSON.parse(resultsJsonStr) as ResultsJson;
         return extractFlowAnalyzerOrgInsight({
             violations: this.processResults(resultsJson),
-            insights: resultsJson.insights
+            insights: resultsJson.insights,
+            flowAnalyzerCwd: cwd
         });
     }
 

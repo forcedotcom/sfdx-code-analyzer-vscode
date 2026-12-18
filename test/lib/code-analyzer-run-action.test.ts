@@ -19,10 +19,10 @@ import {InsightsHandler} from "../../src/lib/insights-handler";
 import {EngineInsight} from "../../src/lib/code-analyzer";
 
 class SpyInsightsHandler {
-    handleInsightsCallHistory: { insights: Record<string, EngineInsight> | undefined, retriggerScan: () => void }[] = [];
+    handleInsightsCallHistory: { insights: Record<string, EngineInsight> | undefined, retriggerScan: () => void, flowAnalyzerCwd?: string }[] = [];
 
-    handleInsights(insights: Record<string, EngineInsight> | undefined, retriggerScan: () => void): void {
-        this.handleInsightsCallHistory.push({insights, retriggerScan});
+    handleInsights(insights: Record<string, EngineInsight> | undefined, retriggerScan: () => void, flowAnalyzerCwd?: string): void {
+        this.handleInsightsCallHistory.push({insights, retriggerScan, flowAnalyzerCwd});
     }
 }
 
