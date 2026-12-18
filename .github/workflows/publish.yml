@@ -97,8 +97,12 @@ jobs:
     name: 'Publish to OpenVSX marketplace'
     needs: [ 'run-tests' ]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # ovsx exchanges this token for a short-lived Open VSX publish token
+      # (--trusted-publishing below) -- no PAT stored.
+      id-token: write
     env:
-      IDEE_OVSX_PAT: ${{ secrets.IDEE_OVSX_PAT }}
       GITHUB_TOKEN: ${{ secrets.SVC_CLI_BOT_GITHUB_TOKEN }}
     steps:
       - name: Checkout the release tag
@@ -123,7 +127,7 @@ jobs:
       - name: Display downloaded VSIX
         run: ls -R ./extensions
       - name: Publish the VSIX
-        run: find ./extensions -type f -name "*.vsix" -exec npx ovsx publish {} -p ${{ env.IDEE_OVSX_PAT }} \;
+        run: find ./extensions -type f -name "*.vsix" -exec npx ovsx publish --trusted-publishing {} \;
       - run: echo "SUCCESSFULLY PUBLISHED"
 
   create-main2dev-pull-request:
