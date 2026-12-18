@@ -1,11 +1,14 @@
 import * as vscode from "vscode";
+import * as fs from 'node:fs/promises';
 import {InsightsHandler} from "../../src/lib/insights-handler";
 import {EngineInsight} from "../../src/lib/code-analyzer";
-import {SpyDisplay, SpyLogger, SpyWindowManager} from "../stubs";
+import {SpyDisplay, SpyLogger, SpyWindowManager, StubSpyCliCommandExecutor} from "../stubs";
 import {messages} from "../../src/lib/messages";
 import {ExternalServiceProvider} from "../../src/lib/external-services/external-service-provider";
 import {CliCommandExecutor, CommandOutput} from "../../src/lib/cli-commands";
 import * as semver from "semver";
+
+jest.mock('node:fs/promises');
 
 class StubExternalServiceProvider {
     isOrgConnectionServiceAvailableReturnValue: boolean = true;
@@ -523,5 +526,138 @@ describe('Tests for InsightsHandler', () => {
 
         expect(windowManager.showExternalUrlCallHistory).toHaveLength(1);
         expect(windowManager.showExternalUrlCallHistory[0].url).toContain('github.com/forcedotcom/sfdx-code-analyzer-vscode/issues');
+    });
+});
+
+describe('Tests for InsightsHandler Flow Analyzer insights', () => {
+    let display: SpyDisplay;
+    let logger: SpyLogger;
+    let cli: StubSpyCliCommandExecutor;
+    let handler: InsightsHandler;
+    const retrigger = () => {};
+
+    const flowInsight = (code: string): Record<string, EngineInsight> => ({
+        'flow-analyzer': {
+            status: 'skipped',
+            error: {code: code as never, message: `flow ${code}`, remediation: ''}
+        }
+    });
+    const apexguruNoOrg: Record<string, EngineInsight> = {
+        apexguru: {status: 'skipped', error: {code: 'NO_ORG_CONNECTION', message: 'no org', remediation: ''}}
+    };
+
+    beforeEach(() => {
+        jest.resetAllMocks();
+        (fs.readFile as jest.Mock).mockRejectedValue(new Error('File not found'));
+        display = new SpyDisplay();
+        logger = new SpyLogger();
+        cli = new StubSpyCliCommandExecutor();
+        handler = new InsightsHandler(display, logger, {} as unknown as ExternalServiceProvider, new SpyWindowManager(), cli);
+    });
+
+    it('NO_ORG_CONNECTION from Flow Analyzer is shown once per session', async () => {
+        handler.handleInsights(flowInsight('NO_ORG_CONNECTION'), retrigger);
+        await new Promise<void>(resolve => setImmediate(resolve));
+        expect(display.displayInfoCallHistory).toHaveLength(1);
+        expect(display.displayInfoCallHistory[0].msg).toContain('Flow Analyzer was skipped because no target org');
+        handler.handleInsights(flowInsight('NO_ORG_CONNECTION'), retrigger);
+        await new Promise<void>(resolve => setImmediate(resolve));
+        expect(display.displayInfoCallHistory).toHaveLength(1);
+    });
+
+    it('INVALID_TARGET_ORG from Flow Analyzer is shown once per session', async () => {
+        handler.handleInsights(flowInsight('INVALID_TARGET_ORG'), retrigger);
+        await new Promise<void>(resolve => setImmediate(resolve));
+        expect(display.displayInfoCallHistory).toHaveLength(1);
+        expect(display.displayInfoCallHistory[0].msg).toContain('could not authenticate');
+        handler.handleInsights(flowInsight('INVALID_TARGET_ORG'), retrigger);
+        await new Promise<void>(resolve => setImmediate(resolve));
+        expect(display.displayInfoCallHistory).toHaveLength(1);
+    });
+
+    it('NO_ORG_CONNECTION and INVALID_TARGET_ORG are suppressed independently', async () => {
+        handler.handleInsights(flowInsight('NO_ORG_CONNECTION'), retrigger);
+        handler.handleInsights(flowInsight('INVALID_TARGET_ORG'), retrigger);
+        await new Promise<void>(resolve => setImmediate(resolve));
+        expect(display.displayInfoCallHistory).toHaveLength(2);
+    });
+
+    it('FLOW_ANALYZER_UNAVAILABLE is shown every time (transient)', () => {
+        for (let i = 1; i <= 3; i++) {
+            handler.handleInsights(flowInsight('FLOW_ANALYZER_UNAVAILABLE'), retrigger);
+            expect(display.displayWarningCallHistory).toHaveLength(i);
+        }
+        expect(display.displayWarningCallHistory[0].msg).toBe('Flow Analyzer was skipped. flow FLOW_ANALYZER_UNAVAILABLE');
+    });
+
+    it('Flow Analyzer and ApexGuru NO_ORG_CONNECTION suppression are tracked separately', async () => {
+        const both = {...flowInsight('NO_ORG_CONNECTION'), ...apexguruNoOrg};
+        handler.handleInsights(both, retrigger);
+        await new Promise<void>(resolve => setImmediate(resolve));
+        expect(display.displayInfoCallHistory).toHaveLength(2);
+        handler.handleInsights(both, retrigger);
+        await new Promise<void>(resolve => setImmediate(resolve));
+        expect(display.displayInfoCallHistory).toHaveLength(2);
+
+        // A fresh handler: ApexGuru shown first must not suppress Flow Analyzer
+        const fresh = new InsightsHandler(display, logger, {} as unknown as ExternalServiceProvider, new SpyWindowManager(), cli);
+        display.displayInfoCallHistory.length = 0;
+        fresh.handleInsights(apexguruNoOrg, retrigger);
+        fresh.handleInsights(flowInsight('NO_ORG_CONNECTION'), retrigger);
+        await new Promise<void>(resolve => setImmediate(resolve));
+        expect(display.displayInfoCallHistory).toHaveLength(2);
+    });
+
+    it('Flow Analyzer cwd is passed through to the Connect Org flow', async () => {
+        cli.execReturnValueCallback = (_c, args) => args[0] === 'org'
+            ? {exitCode: 0, stderr: '', stdout: JSON.stringify({result: {nonScratchOrgs: [{alias: 'myOrg'}]}})}
+            : {exitCode: 0, stderr: '', stdout: ''};
+        (vscode.window.showQuickPick as jest.Mock).mockResolvedValueOnce({label: 'myOrg'});
+
+        handler.handleInsights(flowInsight('NO_ORG_CONNECTION'), retrigger, '/my/workspace');
+        await new Promise<void>(resolve => setImmediate(resolve));  // Wait for async showFlowAnalyzerInsight
+        display.displayInfoCallHistory[0].buttons[0].callback();
+        await new Promise<void>(resolve => setImmediate(resolve));
+
+        const configCall = cli.execCallHistory.find(c => c.args[0] === 'config');
+        expect(configCall?.options).toEqual({cwd: '/my/workspace'});
+    });
+
+    it('Flow Analyzer cwd is used for the login terminal when no orgs exist', async () => {
+        cli.execReturnValue = {exitCode: 0, stderr: '', stdout: '{}'};
+        const terminal = {show: jest.fn(), sendText: jest.fn()};
+        (vscode.window.createTerminal as jest.Mock).mockReturnValueOnce(terminal);
+
+        handler.handleInsights(flowInsight('INVALID_TARGET_ORG'), retrigger, '/my/workspace');
+        await new Promise<void>(resolve => setImmediate(resolve));  // Wait for async showFlowAnalyzerInsight
+        display.displayInfoCallHistory[0].buttons[0].callback();
+        await new Promise<void>(resolve => setImmediate(resolve));
+
+        expect(vscode.window.createTerminal).toHaveBeenLastCalledWith({name: 'Salesforce Org Login', cwd: '/my/workspace'});
+        expect(terminal.sendText).toHaveBeenCalledWith('sf org login web --set-default');
+    });
+
+    it('Undefined insights cause no Flow Analyzer handling', () => {
+        handler.handleInsights(undefined, retrigger);
+        expect(display.displayInfoCallHistory).toHaveLength(0);
+        expect(display.displayWarningCallHistory).toHaveLength(0);
+    });
+
+    it('Completed Flow Analyzer insight causes no handling', () => {
+        handler.handleInsights({'flow-analyzer': {status: 'completed'}}, retrigger);
+        expect(display.displayInfoCallHistory).toHaveLength(0);
+        expect(display.displayWarningCallHistory).toHaveLength(0);
+    });
+
+    it('Skipped Flow Analyzer insight without an error causes no handling', () => {
+        handler.handleInsights({'flow-analyzer': {status: 'skipped'}}, retrigger);
+        expect(display.displayInfoCallHistory).toHaveLength(0);
+        expect(display.displayWarningCallHistory).toHaveLength(0);
+    });
+
+    it('Unrecognized Flow Analyzer error code does not crash and shows nothing', () => {
+        expect(() => handler.handleInsights(flowInsight('SOMETHING_ELSE'), retrigger)).not.toThrow();
+        expect(display.displayInfoCallHistory).toHaveLength(0);
+        expect(display.displayWarningCallHistory).toHaveLength(0);
     });
 });
