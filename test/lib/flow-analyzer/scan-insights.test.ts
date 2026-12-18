@@ -1,8 +1,11 @@
 import * as vscode from 'vscode';
+import * as fs from 'node:fs/promises';
 import {extractFlowAnalyzerOrgInsight, showFlowAnalyzerInsight} from '../../../src/lib/flow-analyzer/scan-insights';
 import type {EngineInsight} from '../../../src/lib/code-analyzer';
 import type {Violation} from '../../../src/lib/diagnostics';
 import {SpyDisplay, SpyLogger, StubSpyCliCommandExecutor} from '../../stubs';
+
+jest.mock('node:fs/promises');
 
 const missingOrgError: Violation = {
     engine: 'flow-analyzer',
@@ -35,7 +38,7 @@ describe('Flow Analyzer scan insights', () => {
 
     async function clickConnectOrg(error: Violation = missingOrgError): Promise<void> {
         const results = extractFlowAnalyzerOrgInsight({violations: [error]});
-        showFlowAnalyzerInsight(results.insights['flow-analyzer'], display, logger, cli);
+        await showFlowAnalyzerInsight(results.insights['flow-analyzer'], display, logger, cli);
         const button = display.displayInfoCallHistory[0].buttons[0];
         expect(button.text).toBe('Connect Org');
         button.callback();
@@ -59,6 +62,32 @@ describe('Flow Analyzer scan insights', () => {
         expect(extractFlowAnalyzerOrgInsight(scan)).toBe(scan);
     });
 
+    it('preserves flowAnalyzerCwd when converting org error to insight', () => {
+        const results = extractFlowAnalyzerOrgInsight({
+            violations: [missingOrgError],
+            insights: undefined,
+            flowAnalyzerCwd: '/workspace/project1'
+        });
+
+        expect(results.flowAnalyzerCwd).toBe('/workspace/project1');
+        expect(results.insights?.['flow-analyzer']?.status).toBe('skipped');
+        expect(results.insights?.['flow-analyzer']?.error?.code).toBe('NO_ORG_CONNECTION');
+        expect(results.violations).toEqual([]);
+    });
+
+    it('preserves flowAnalyzerCwd with other insights', () => {
+        const results = extractFlowAnalyzerOrgInsight({
+            violations: [{...missingOrgError, message: "[FLOW_ANALYZER_INVALID_TARGET_ORG] Invalid org"}],
+            insights: {apexguru: {status: 'completed' as const}},
+            flowAnalyzerCwd: '/workspace/project2'
+        });
+
+        expect(results.flowAnalyzerCwd).toBe('/workspace/project2');
+        expect(results.insights?.apexguru?.status).toBe('completed');
+        expect(results.insights?.['flow-analyzer']?.status).toBe('skipped');
+        expect(results.insights?.['flow-analyzer']?.error?.code).toBe('INVALID_TARGET_ORG');
+    });
+
     it('detects the unmarked no-target-org message from newer engine builds', () => {
         const noOrg = {...missingOrgError, message: "The engine with name 'flow-analyzer' could not be instantiated. " +
             'Code Analyzer skipped Flow Analyzer because no target org is set. To run it, set engines.flow-analyzer.target_org in code-analyzer.yml, or add --target-org <alias> to your command.'};
@@ -71,23 +100,23 @@ describe('Flow Analyzer scan insights', () => {
         "The org 'devB264' isn't authenticated or doesn't exist.",
         "[FLOW_ANALYZER_INVALID_TARGET_ORG] The org 'devB264' isn't authenticated or doesn't exist.",
         "Error: We couldn't start the flow-analyzer engine. The org\n\n'devB264' doesn't exist or isn't authorized.\n\nTo fix this:"
-    ])('offers Connect Org for an invalid org (%s)', orgMessage => {
+    ])('offers Connect Org for an invalid org (%s)', async orgMessage => {
         const invalidOrg = {...missingOrgError, message:
             `The engine with name 'flow-analyzer' could not be instantiated. ${orgMessage}`};
         const results = extractFlowAnalyzerOrgInsight({violations: [pmdFinding, invalidOrg]});
         expect(results.violations).toEqual([pmdFinding]);
         expect(results.insights['flow-analyzer']?.error?.code).toBe('INVALID_TARGET_ORG');
-        showFlowAnalyzerInsight(results.insights['flow-analyzer'], display, logger, cli);
+        await showFlowAnalyzerInsight(results.insights['flow-analyzer'], display, logger, cli);
         expect(display.displayInfoCallHistory[0].msg).toContain('could not authenticate');
         expect(display.displayInfoCallHistory[0].buttons[0].text).toBe('Connect Org');
     });
 
-    it('shows a warning for a Flow Analyzer execution failure', () => {
+    it('shows a warning for a Flow Analyzer execution failure', async () => {
         const insight: EngineInsight = {
             status: 'skipped',
             error: {code: 'FLOW_ANALYZER_UNAVAILABLE', message: 'Service unavailable.', remediation: ''}
         };
-        showFlowAnalyzerInsight(insight, display, logger, cli);
+        await showFlowAnalyzerInsight(insight, display, logger, cli);
         expect(display.displayWarningCallHistory[0].msg).toBe('Flow Analyzer was skipped. Service unavailable.');
     });
 
@@ -172,7 +201,7 @@ describe('Flow Analyzer scan insights', () => {
 
         async function clickWithCwd(cwd: string | undefined): Promise<void> {
             const results = extractFlowAnalyzerOrgInsight({violations: [missingOrgError]});
-            showFlowAnalyzerInsight(results.insights['flow-analyzer'], display, logger, cli, cwd);
+            await showFlowAnalyzerInsight(results.insights['flow-analyzer'], display, logger, cli, cwd);
             display.displayInfoCallHistory[0].buttons[0].callback();
             await new Promise<void>(resolve => setImmediate(resolve));
         }
@@ -218,6 +247,79 @@ describe('Flow Analyzer scan insights', () => {
             (vscode.window.createTerminal as jest.Mock).mockReturnValueOnce({show: jest.fn(), sendText: jest.fn()});
             await clickWithCwd(undefined);
             expect(vscode.window.createTerminal).toHaveBeenLastCalledWith({name: 'Salesforce Org Login', cwd: process.cwd()});
+        });
+    });
+
+    describe('YAML config detection', () => {
+        beforeEach(() => {
+            jest.resetAllMocks();
+        });
+
+        it('detects explicit flow-analyzer target_org in YAML', async () => {
+            const yamlContent = `
+engines:
+  flow-analyzer:
+    target_org: some-org
+`;
+            (fs.readFile as jest.Mock).mockResolvedValueOnce(yamlContent);
+
+            const insight: EngineInsight = {
+                status: 'skipped',
+                error: {code: 'NO_ORG_CONNECTION', message: 'No org', remediation: ''}
+            };
+            const yamlPath = '/test/workspace';
+            await showFlowAnalyzerInsight(insight, display, logger, cli, yamlPath);
+
+            // Should show YAML update message, not Connect Org button
+            expect(display.displayInfoCallHistory[0].msg).toContain('code-analyzer.yml');
+            expect(display.displayInfoCallHistory[0].msg).toContain('engines.flow-analyzer.target_org');
+        });
+
+        it('shows Connect Org when YAML file does not exist', async () => {
+            (fs.readFile as jest.Mock).mockRejectedValueOnce(new Error('File not found'));
+
+            const insight: EngineInsight = {
+                status: 'skipped',
+                error: {code: 'INVALID_TARGET_ORG', message: 'Invalid org', remediation: ''}
+            };
+            const yamlPath = '/test/workspace/no-yaml';
+            await showFlowAnalyzerInsight(insight, display, logger, cli, yamlPath);
+
+            // Should show Connect Org button
+            const buttons = display.displayInfoCallHistory[0].buttons;
+            expect(buttons?.some(b => b.text === 'Connect Org')).toBe(true);
+        });
+
+        it('shows Connect Org when YAML has no explicit target_org', async () => {
+            const yamlContent = `
+engines:
+  pmd:
+    ruleset: Salesforce
+`;
+            (fs.readFile as jest.Mock).mockResolvedValueOnce(yamlContent);
+
+            const insight: EngineInsight = {
+                status: 'skipped',
+                error: {code: 'NO_ORG_CONNECTION', message: 'No org', remediation: ''}
+            };
+            const yamlPath = '/test/workspace';
+            await showFlowAnalyzerInsight(insight, display, logger, cli, yamlPath);
+
+            // Should show Connect Org button
+            const buttons = display.displayInfoCallHistory[0].buttons;
+            expect(buttons?.some(b => b.text === 'Connect Org')).toBe(true);
+        });
+
+        it('shows Connect Org when cwd is undefined', async () => {
+            const insight: EngineInsight = {
+                status: 'skipped',
+                error: {code: 'NO_ORG_CONNECTION', message: 'No org', remediation: ''}
+            };
+            await showFlowAnalyzerInsight(insight, display, logger, cli, undefined);
+
+            // Should show Connect Org button (can't check YAML without cwd)
+            const buttons = display.displayInfoCallHistory[0].buttons;
+            expect(buttons?.some(b => b.text === 'Connect Org')).toBe(true);
         });
     });
 });

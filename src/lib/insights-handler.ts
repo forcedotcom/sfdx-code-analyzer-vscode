@@ -43,15 +43,15 @@ export class InsightsHandler {
             if (code === 'NO_ORG_CONNECTION') {
                 if (!this.flowAnalyzerNoOrgShown) {
                     this.flowAnalyzerNoOrgShown = true;
-                    showFlowAnalyzerInsight(flowAnalyzerInsight, this.display, this.logger, this.cliCommandExecutor, flowAnalyzerCwd);
+                    void showFlowAnalyzerInsight(flowAnalyzerInsight, this.display, this.logger, this.cliCommandExecutor, flowAnalyzerCwd);
                 }
             } else if (code === 'INVALID_TARGET_ORG') {
                 if (!this.flowAnalyzerInvalidOrgShown) {
                     this.flowAnalyzerInvalidOrgShown = true;
-                    showFlowAnalyzerInsight(flowAnalyzerInsight, this.display, this.logger, this.cliCommandExecutor, flowAnalyzerCwd);
+                    void showFlowAnalyzerInsight(flowAnalyzerInsight, this.display, this.logger, this.cliCommandExecutor, flowAnalyzerCwd);
                 }
             } else if (code === 'FLOW_ANALYZER_UNAVAILABLE') {
-                showFlowAnalyzerInsight(flowAnalyzerInsight, this.display, this.logger, this.cliCommandExecutor, flowAnalyzerCwd);
+                void showFlowAnalyzerInsight(flowAnalyzerInsight, this.display, this.logger, this.cliCommandExecutor, flowAnalyzerCwd);
             }
         }
         if (!insights || !insights.apexguru) {
