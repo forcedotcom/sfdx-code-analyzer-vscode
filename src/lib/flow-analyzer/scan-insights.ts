@@ -1,6 +1,4 @@
 import * as vscode from 'vscode';
-import * as path from 'node:path';
-import * as fs from 'node:fs/promises';
 import type {CliCommandExecutor, CommandOutput} from '../cli-commands';
 import type {EngineInsight, ScanResults} from '../code-analyzer';
 import type {Display} from '../display';
@@ -46,20 +44,8 @@ function isInvalidTargetOrg(message: string): boolean {
         || message.includes("doesn't exist or isn't authorized");
 }
 
-async function hasExplicitFlowAnalyzerOrgConfig(cwd?: string): Promise<boolean> {
-    if (!cwd) return false;
-    try {
-        const configPath = path.join(cwd, 'code-analyzer.yml');
-        const config = await fs.readFile(configPath, 'utf-8');
-        // Match: engines.flow-analyzer.target_org: <value>
-        return /engines\s*:\s*[\s\S]*?flow-analyzer\s*:\s*[\s\S]*?target_org\s*:/m.test(config);
-    } catch {
-        return false;
-    }
-}
-
-export async function showFlowAnalyzerInsight(insight: EngineInsight | undefined, display: Display, logger: Logger,
-                                        cli: CliCommandExecutor, cwd?: string): Promise<void> {
+export function showFlowAnalyzerInsight(insight: EngineInsight | undefined, display: Display, logger: Logger,
+                                        cli: CliCommandExecutor, cwd?: string): void {
     if (insight?.status !== 'skipped' || !insight.error) {
         return;
     }
@@ -70,30 +56,14 @@ export async function showFlowAnalyzerInsight(insight: EngineInsight | undefined
             ? 'Flow Analyzer was skipped because no target org is configured.'
             : 'Flow Analyzer could not authenticate the configured target org. Choose a different org or sign in again.';
 
-        const hasYamlOrg = await hasExplicitFlowAnalyzerOrgConfig(cwd);
-
-        if (hasYamlOrg) {
-            const yamlPath = cwd ? path.join(cwd, 'code-analyzer.yml') : 'code-analyzer.yml';
-            display.displayInfo(
-                'An explicit org is configured in code-analyzer.yml (engines.flow-analyzer.target_org). ' +
-                'Update that value to a valid org, or remove it to use the CLI default.',
-                {
-                    text: 'Open code-analyzer.yml',
-                    callback: () => {
-                        void vscode.commands.executeCommand('vscode.open', vscode.Uri.file(yamlPath));
-                    }
-                }
-            );
-        } else {
-            display.displayInfo(reason, {
-                text: 'Connect Org',
-                callback: () => {
-                    void connectOrg(cli, display, cwd).catch(err => {
-                        display.displayError(`Could not connect an org for Flow Analyzer. ${String(err)}`);
-                    });
-                }
-            });
-        }
+        display.displayInfo(reason, {
+            text: 'Connect Org',
+            callback: () => {
+                void connectOrg(cli, display, cwd).catch(err => {
+                    display.displayError(`Could not connect an org for Flow Analyzer. ${String(err)}`);
+                });
+            }
+        });
     } else if (code === 'FLOW_ANALYZER_UNAVAILABLE') {
         display.displayWarning(`Flow Analyzer was skipped. ${message}`);
     }

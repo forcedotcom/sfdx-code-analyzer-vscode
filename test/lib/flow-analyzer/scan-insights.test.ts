@@ -1,11 +1,8 @@
 import * as vscode from 'vscode';
-import * as fs from 'node:fs/promises';
 import {extractFlowAnalyzerOrgInsight, showFlowAnalyzerInsight} from '../../../src/lib/flow-analyzer/scan-insights';
 import type {EngineInsight} from '../../../src/lib/code-analyzer';
 import type {Violation} from '../../../src/lib/diagnostics';
 import {SpyDisplay, SpyLogger, StubSpyCliCommandExecutor} from '../../stubs';
-
-jest.mock('node:fs/promises');
 
 const missingOrgError: Violation = {
     engine: 'flow-analyzer',
@@ -38,7 +35,7 @@ describe('Flow Analyzer scan insights', () => {
 
     async function clickConnectOrg(error: Violation = missingOrgError): Promise<void> {
         const results = extractFlowAnalyzerOrgInsight({violations: [error]});
-        await showFlowAnalyzerInsight(results.insights['flow-analyzer'], display, logger, cli);
+        showFlowAnalyzerInsight(results.insights['flow-analyzer'], display, logger, cli);
         const button = display.displayInfoCallHistory[0].buttons[0];
         expect(button.text).toBe('Connect Org');
         button.callback();
@@ -106,7 +103,7 @@ describe('Flow Analyzer scan insights', () => {
         const results = extractFlowAnalyzerOrgInsight({violations: [pmdFinding, invalidOrg]});
         expect(results.violations).toEqual([pmdFinding]);
         expect(results.insights['flow-analyzer']?.error?.code).toBe('INVALID_TARGET_ORG');
-        await showFlowAnalyzerInsight(results.insights['flow-analyzer'], display, logger, cli);
+        showFlowAnalyzerInsight(results.insights['flow-analyzer'], display, logger, cli);
         expect(display.displayInfoCallHistory[0].msg).toContain('could not authenticate');
         expect(display.displayInfoCallHistory[0].buttons[0].text).toBe('Connect Org');
     });
@@ -250,76 +247,4 @@ describe('Flow Analyzer scan insights', () => {
         });
     });
 
-    describe('YAML config detection', () => {
-        beforeEach(() => {
-            jest.resetAllMocks();
-        });
-
-        it('detects explicit flow-analyzer target_org in YAML', async () => {
-            const yamlContent = `
-engines:
-  flow-analyzer:
-    target_org: some-org
-`;
-            (fs.readFile as jest.Mock).mockResolvedValueOnce(yamlContent);
-
-            const insight: EngineInsight = {
-                status: 'skipped',
-                error: {code: 'NO_ORG_CONNECTION', message: 'No org', remediation: ''}
-            };
-            const yamlPath = '/test/workspace';
-            await showFlowAnalyzerInsight(insight, display, logger, cli, yamlPath);
-
-            // Should show YAML update message, not Connect Org button
-            expect(display.displayInfoCallHistory[0].msg).toContain('code-analyzer.yml');
-            expect(display.displayInfoCallHistory[0].msg).toContain('engines.flow-analyzer.target_org');
-        });
-
-        it('shows Connect Org when YAML file does not exist', async () => {
-            (fs.readFile as jest.Mock).mockRejectedValueOnce(new Error('File not found'));
-
-            const insight: EngineInsight = {
-                status: 'skipped',
-                error: {code: 'INVALID_TARGET_ORG', message: 'Invalid org', remediation: ''}
-            };
-            const yamlPath = '/test/workspace/no-yaml';
-            await showFlowAnalyzerInsight(insight, display, logger, cli, yamlPath);
-
-            // Should show Connect Org button
-            const buttons = display.displayInfoCallHistory[0].buttons;
-            expect(buttons?.some(b => b.text === 'Connect Org')).toBe(true);
-        });
-
-        it('shows Connect Org when YAML has no explicit target_org', async () => {
-            const yamlContent = `
-engines:
-  pmd:
-    ruleset: Salesforce
-`;
-            (fs.readFile as jest.Mock).mockResolvedValueOnce(yamlContent);
-
-            const insight: EngineInsight = {
-                status: 'skipped',
-                error: {code: 'NO_ORG_CONNECTION', message: 'No org', remediation: ''}
-            };
-            const yamlPath = '/test/workspace';
-            await showFlowAnalyzerInsight(insight, display, logger, cli, yamlPath);
-
-            // Should show Connect Org button
-            const buttons = display.displayInfoCallHistory[0].buttons;
-            expect(buttons?.some(b => b.text === 'Connect Org')).toBe(true);
-        });
-
-        it('shows Connect Org when cwd is undefined', async () => {
-            const insight: EngineInsight = {
-                status: 'skipped',
-                error: {code: 'NO_ORG_CONNECTION', message: 'No org', remediation: ''}
-            };
-            await showFlowAnalyzerInsight(insight, display, logger, cli, undefined);
-
-            // Should show Connect Org button (can't check YAML without cwd)
-            const buttons = display.displayInfoCallHistory[0].buttons;
-            expect(buttons?.some(b => b.text === 'Connect Org')).toBe(true);
-        });
-    });
 });
